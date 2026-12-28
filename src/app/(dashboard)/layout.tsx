@@ -9,7 +9,6 @@ import {
   Compass, 
   Wallet, 
   ArrowRightLeft, 
-  Landmark, 
   BookOpen, 
   Settings
 } from "lucide-react";
@@ -26,7 +25,6 @@ const NAV_ITEMS = [
   { name: "Explorar", href: "/explore", icon: Compass },
   { name: "Tu Billetera", href: "/wallet", icon: Wallet },
   { name: "Exchange y Cambios", href: "/exchange", icon: ArrowRightLeft },
-  { name: "Retiro Bancario", href: "/bank-withdrawal", icon: Landmark },
   { name: "Información y Documentación", href: "/documentation", icon: BookOpen },
   { name: "Ajustes", href: "/settings", icon: Settings },
 ];
