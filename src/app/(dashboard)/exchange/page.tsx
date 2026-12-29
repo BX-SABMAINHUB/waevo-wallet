@@ -1,18 +1,17 @@
 // src/app/(dashboard)/exchange/page.tsx
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useWallets, useSwap, usePrivy } from "@privy-io/react-auth";
 
 // ---------------------------------------------------------------------------
-// 1. CONFIGURACIÓN DE TOKENS Y CADENAS SOPORTADAS
+// 1. TOKENS SOPORTADOS (BTC y LTC)
 // ---------------------------------------------------------------------------
-const TOKEN_MAP: Record<string, { chainId: string; address: string; decimals: number }> = {
-  ETH:   { chainId: "eip155:1",    address: "native",                                     decimals: 18 },
-  USDC:  { chainId: "eip155:1",    address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6  },
-  USDT:  { chainId: "eip155:1",    address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6  },
-  DAI:   { chainId: "eip155:1",    address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", decimals: 18 },
-  MATIC: { chainId: "eip155:137",  address: "native",                                     decimals: 18 },
+// Nota: Privy useSwap no soporta cadenas UTXO. Estos valores son
+// placeholder para la UI; consulta las alternativas al final del mensaje.
+const TOKEN_MAP: Record<string, { chainId: string; address: string; decimals: number; name: string }> = {
+  BTC: { chainId: "bip122:000000000019d6689c085ae165831e93", address: "native", decimals: 8, name: "Bitcoin" },
+  LTC: { chainId: "bip122:12a765e31ffd4059bada1e25190f6e98", address: "native", decimals: 8, name: "Litecoin" },
 };
 
 // ---------------------------------------------------------------------------
@@ -23,26 +22,19 @@ export default function ExchangePage() {
   const { swap } = useSwap();
   const { user } = usePrivy();
 
-  const [fromSymbol, setFromSymbol] = useState<string>("ETH");
-  const [toSymbol, setToSymbol]     = useState<string>("USDC");
-  const [amount, setAmount]         = useState<string>("0.01");
+  const [fromSymbol, setFromSymbol] = useState<string>("BTC");
+  const [toSymbol, setToSymbol]     = useState<string>("LTC");
+  const [amount, setAmount]         = useState<string>("0.001");
   const [isSwapping, setIsSwapping] = useState(false);
   const [error, setError]           = useState<string | null>(null);
   const [swapResult, setSwapResult] = useState<any>(null);
 
-  // --- 3. OBTENER EL ID DE LA WALLET EMBEBIDA DESDE `user` ---
-  // `ConnectedWallet` no expone `id` en su tipo, pero `user.wallet` sí.
   const walletId = user?.wallet?.id;
-
-  // La dirección de la wallet embebida (para cross-chain) sigue viniendo de useWallets.
-  const embeddedWallet = useMemo(
-    () => wallets.find((w) => w.walletClientType === "privy"),
-    [wallets]
-  );
+  const embeddedWallet = wallets.find((w) => w.walletClientType === "privy");
   const walletAddress = embeddedWallet?.address;
 
   // -------------------------------------------------------------------------
-  // 4. EJECUTAR EL SWAP DIRECTAMENTE
+  // 3. EJECUTAR EL SWAP
   // -------------------------------------------------------------------------
   const handleExecuteSwap = async () => {
     if (!walletId) {
@@ -80,22 +72,20 @@ export default function ExchangePage() {
         destination: {
           asset_address: toToken.address,
           ...(fromToken.chainId !== toToken.chainId
-            ? {
-                caip2: toToken.chainId,
-                destination_address: walletAddress,
-              }
+            ? { caip2: toToken.chainId, destination_address: walletAddress }
             : {}),
         },
         base_amount: baseAmount,
         amount_type: "exact_input",
-        slippage_bps: 50,
+        slippage_bps: 100, // 1% para activos volátiles como BTC/LTC
       });
 
       setSwapResult(action);
     } catch (err: any) {
       console.error("Error al ejecutar el swap:", err);
       setError(
-        err?.message || "El intercambio falló. Revisa tu saldo o inténtalo más tarde."
+        err?.message ||
+          "El intercambio falló. Esta operación no está soportada por Privy para BTC/LTC."
       );
     } finally {
       setIsSwapping(false);
@@ -103,35 +93,38 @@ export default function ExchangePage() {
   };
 
   // -------------------------------------------------------------------------
-  // 5. RENDERIZADO
+  // 4. RENDERIZADO
   // -------------------------------------------------------------------------
   return (
-    <div className="max-w-2xl mx-auto p-6 space-y-6">
-      <h1 className="text-2xl font-bold">Exchange y Cambios</h1>
-      <p className="text-gray-600">
+    <div className="max-w-2xl mx-auto p-6 space-y-6 text-gray-900">
+      <h1 className="text-3xl font-bold text-gray-900">Exchange y Cambios</h1>
+      <p className="text-base text-gray-700">
         Intercambia tus criptoactivos directamente desde tu wallet. Los fondos
         permanecen bajo tu control.
       </p>
 
       {!walletId ? (
-        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-yellow-800">
+        <div className="bg-yellow-50 border border-yellow-300 rounded-lg p-4 text-yellow-900 text-base">
           No se ha detectado una wallet embebida. Inicia sesión con tu cuenta de
           Waevo para crear o conectar una.
         </div>
       ) : (
         <>
-          <div className="space-y-4">
+          {/* Selector de cantidad y token origen */}
+          <div className="space-y-5">
             <div>
-              <label className="block text-sm font-medium mb-1">Vender</label>
+              <label className="block text-base font-semibold text-gray-900 mb-2">
+                Vender
+              </label>
               <div className="flex gap-2">
                 <select
                   value={fromSymbol}
                   onChange={(e) => setFromSymbol(e.target.value)}
-                  className="border rounded-lg p-2 flex-1"
+                  className="border-2 border-gray-300 rounded-lg p-3 flex-1 text-lg font-medium text-gray-900 bg-white focus:border-blue-500 focus:outline-none"
                 >
-                  {Object.keys(TOKEN_MAP).map((sym) => (
+                  {Object.entries(TOKEN_MAP).map(([sym, info]) => (
                     <option key={sym} value={sym}>
-                      {sym}
+                      {sym} — {info.name}
                     </option>
                   ))}
                 </select>
@@ -142,55 +135,61 @@ export default function ExchangePage() {
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   placeholder="Cantidad"
-                  className="border rounded-lg p-2 w-32"
+                  className="border-2 border-gray-300 rounded-lg p-3 w-40 text-lg font-medium text-gray-900 bg-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
             </div>
 
+            {/* Selector de token destino */}
             <div>
-              <label className="block text-sm font-medium mb-1">Recibir</label>
+              <label className="block text-base font-semibold text-gray-900 mb-2">
+                Recibir
+              </label>
               <select
                 value={toSymbol}
                 onChange={(e) => setToSymbol(e.target.value)}
-                className="border rounded-lg p-2 w-full"
+                className="border-2 border-gray-300 rounded-lg p-3 w-full text-lg font-medium text-gray-900 bg-white focus:border-blue-500 focus:outline-none"
               >
-                {Object.keys(TOKEN_MAP)
-                  .filter((sym) => sym !== fromSymbol)
-                  .map((sym) => (
+                {Object.entries(TOKEN_MAP)
+                  .filter(([sym]) => sym !== fromSymbol)
+                  .map(([sym, info]) => (
                     <option key={sym} value={sym}>
-                      {sym}
+                      {sym} — {info.name}
                     </option>
                   ))}
               </select>
             </div>
           </div>
 
+          {/* Botón principal */}
           <button
             onClick={handleExecuteSwap}
             disabled={isSwapping || !walletId}
-            className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 disabled:opacity-50"
+            className="w-full bg-blue-600 text-white py-4 rounded-lg text-lg font-bold hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             {isSwapping ? "Intercambiando..." : "Intercambiar ahora"}
           </button>
 
+          {/* Mensaje de error */}
           {error && (
-            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm">
+            <div className="bg-red-50 border-2 border-red-300 text-red-900 p-4 rounded-lg text-base font-medium">
               {error}
             </div>
           )}
 
+          {/* Resultado del swap */}
           {swapResult && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-              <p className="font-semibold text-blue-800">
+            <div className="bg-blue-50 border-2 border-blue-300 rounded-lg p-4">
+              <p className="font-bold text-blue-900 text-lg">
                 Intercambio en proceso
               </p>
-              <p className="text-sm text-blue-700 mt-1">
+              <p className="text-base text-blue-800 mt-2">
                 ID de acción:{" "}
-                <code className="bg-blue-100 px-1 rounded">
+                <code className="bg-blue-100 px-2 py-0.5 rounded text-blue-900 font-mono">
                   {swapResult.id}
                 </code>
               </p>
-              <p className="text-xs text-blue-600 mt-2">
+              <p className="text-sm text-blue-700 mt-2">
                 El estado se actualizará automáticamente cuando la transacción se
                 confirme on-chain.
               </p>
