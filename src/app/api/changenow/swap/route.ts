@@ -37,13 +37,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Crear la transacción
+    // 2. Crear la transacción con el campo "address" (no "toAddress")
     const createUrl = `${BASE_URL}/exchange`;
     const payload = {
       fromCurrency,
       toCurrency,
       fromAmount: amount,
-      toAddress,
+      address: toAddress,           // ⬅️ CAMBIO CLAVE: ChangeNOW espera "address"
       refundAddress: refundAddress || toAddress,
       flow: "standard",
       type: "direct",
