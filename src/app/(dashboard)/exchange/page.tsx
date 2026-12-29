@@ -2,351 +2,258 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { motion } from "@/components/motion-client";
-import { collection, onSnapshot } from "firebase/firestore";
-import { db, auth } from "@/lib/firebase";
-import {
-  ArrowRightLeft,
-  Loader2,
-  ArrowDownUp,
-  AlertCircle,
-  CheckCircle2,
-  Search,
-  RefreshCw,
-  Info
-} from "lucide-react";
+import { useWallets, useSwap, usePrivy } from "@privy-io/react-auth";
 
-interface Coin {
-  id: string;
-  symbol: string;
-  name: string;
-  image: string;
-  current_price: number;
-}
+// ---------------------------------------------------------------------------
+// 1. CONFIGURACIÓN DE TOKENS Y CADENAS SOPORTADAS
+// ---------------------------------------------------------------------------
+// Mapea los símbolos que muestra tu UI a los parámetros que espera Privy.
+// Añade o modifica según los activos que quieras ofrecer en Waevo Wallet.
+// ---------------------------------------------------------------------------
+const TOKEN_MAP: Record<string, { chainId: string; address: string; decimals: number }> = {
+  ETH:   { chainId: "eip155:1",    address: "native",                                     decimals: 18 },
+  USDC:  { chainId: "eip155:1",    address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6  },
+  USDT:  { chainId: "eip155:1",    address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6  },
+  DAI:   { chainId: "eip155:1",    address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", decimals: 18 },
+  MATIC: { chainId: "eip155:137",  address: "native",                                     decimals: 18 },
+  // Ejemplo en Base (muy recomendado por sus bajas comisiones):
+  // ETH_BASE: { chainId: "eip155:8453", address: "native", decimals: 18 },
+  // USDC_BASE: { chainId: "eip155:8453", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", decimals: 6 },
+};
 
+// ---------------------------------------------------------------------------
+// 2. COMPONENTE PRINCIPAL
+// ---------------------------------------------------------------------------
 export default function ExchangePage() {
-  const [coins, setCoins] = useState<Coin[]>([]);
-  const [coinBalances, setCoinBalances] = useState<Record<string, number>>({});
-  const [livePrices, setLivePrices] = useState<Record<string, number>>({});
+  const { wallets } = useWallets();
+  const { swap, quote } = useSwap();
+  const { user } = usePrivy();
 
-  const [fromCoin, setFromCoin] = useState<Coin | null>(null);
-  const [toCoin, setToCoin] = useState<Coin | null>(null);
-  const [amount, setAmount] = useState("");
+  // --- Estado de la UI ---
+  const [fromSymbol, setFromSymbol] = useState<string>("ETH");
+  const [toSymbol, setToSymbol]     = useState<string>("USDC");
+  const [amount, setAmount]         = useState<string>("0.01");
+  const [quoteData, setQuoteData]   = useState<any>(null);
+  const [isLoading, setIsLoading]   = useState(false);
+  const [error, setError]           = useState<string | null>(null);
+  const [swapResult, setSwapResult] = useState<any>(null);
+  const [isSwapping, setIsSwapping] = useState(false);
 
-  const [isExchanging, setIsExchanging] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  // --- 3. OBTENER LA WALLET EMBEBIDA DE PRIVY ---
+  // El método swap() requiere el ID de la wallet (no la dirección).
+  const embeddedWallet = useMemo(
+    () => wallets.find((w) => w.walletClientType === "privy"),
+    [wallets]
+  );
+  const walletId = embeddedWallet?.id;
 
-  const uid = auth.currentUser?.uid || "";
-
-  // 1. Cargar precios (cada 60 s)
+  // --- 4. LIMPIAR ESTADO AL CAMBIAR DE TOKEN ---
   useEffect(() => {
-    async function fetchCoins() {
-      try {
-        const res = await fetch(
-          "https://api.coingecko.com/api/v3/coins/markets?vs_currency=eur&order=market_cap_desc&per_page=250&page=1&sparkline=false"
-        );
-        const data = await res.json();
-        setCoins(data);
-        const prices: Record<string, number> = {};
-        data.forEach((c: Coin) => {
-          prices[c.symbol.toUpperCase()] = c.current_price;
-        });
-        setLivePrices(prices);
-      } catch (err) {
-        console.error("Error fetching coins:", err);
-      }
-    }
-    fetchCoins();
-    const interval = setInterval(fetchCoins, 60000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // 2. Escuchar saldos en tiempo real
-  useEffect(() => {
-    if (!uid) return;
-    const unsubscribe = onSnapshot(
-      collection(db, "users", uid, "balances"),
-      (snapshot) => {
-        const balances: Record<string, number> = {};
-        snapshot.forEach((doc) => {
-          if (doc.data().amount) balances[doc.id] = doc.data().amount;
-        });
-        setCoinBalances(balances);
-      }
-    );
-    return () => unsubscribe();
-  }, [uid]);
-
-  // 3. Monedas de origen con saldo mínimo (0.05 €)
-  const availableFromCoins = useMemo(() => {
-    return coins.filter((coin) => {
-      const balance = coinBalances[coin.symbol.toUpperCase()] || 0;
-      const price = livePrices[coin.symbol.toUpperCase()] || 0;
-      return balance * price >= 0.05;
-    });
-  }, [coins, coinBalances, livePrices]);
-
-  // 4. Cálculos en vivo
-  const fromPrice = fromCoin ? livePrices[fromCoin.symbol.toUpperCase()] || 0 : 0;
-  const toPrice = toCoin ? livePrices[toCoin.symbol.toUpperCase()] || 0 : 0;
-  const parsedAmount = parseFloat(amount) || 0;
-  const estimatedReceive = toPrice > 0 ? (parsedAmount * fromPrice) / toPrice : 0;
-  const currentBalance = fromCoin ? coinBalances[fromCoin.symbol.toUpperCase()] || 0 : 0;
-  const hasEnoughBalance = parsedAmount > 0 && parsedAmount <= currentBalance + 0.00000001;
-
-  // 5. Autorellenar cantidad al elegir moneda de origen
-  const handleSelectFromCoin = (coinId: string) => {
-    const selected = coins.find((c) => c.id === coinId) || null;
-    setFromCoin(selected);
-    if (selected) {
-      const balance = coinBalances[selected.symbol.toUpperCase()] || 0;
-      setAmount(balance.toString());
-    }
-  };
-
-  // 6. Procesar intercambio
-  const handleExchange = async () => {
-    if (!uid || !fromCoin || !toCoin || parsedAmount <= 0) return;
-    setIsExchanging(true);
+    setQuoteData(null);
+    setSwapResult(null);
     setError(null);
-    setSuccess(null);
+  }, [fromSymbol, toSymbol]);
+
+  // --- 5. OBTENER COTIZACIÓN ---
+  const handleGetQuote = async () => {
+    if (!walletId) {
+      setError("No se encontró una wallet embebida. Inicia sesión para continuar.");
+      return;
+    }
+    const fromToken = TOKEN_MAP[fromSymbol];
+    const toToken   = TOKEN_MAP[toSymbol];
+    if (!fromToken || !toToken) {
+      setError("Token no soportado. Selecciona otro par.");
+      return;
+    }
+
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      setError("Introduce una cantidad válida.");
+      return;
+    }
+
+    // Convertir a la unidad más pequeña del token (wei, etc.)
+    const baseAmount = BigInt(Math.floor(parsedAmount * 10 ** fromToken.decimals)).toString();
+
+    setIsLoading(true);
+    setError(null);
+    setQuoteData(null);
 
     try {
-      const res = await fetch("/api/swap", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: uid,
-          fromSymbol: fromCoin.symbol.toUpperCase(),
-          toSymbol: toCoin.symbol.toUpperCase(),
-          amount: parsedAmount,
-        }),
+      const quoteResponse = await quote(walletId, {
+        source: {
+          caip2: fromToken.chainId,
+          asset_address: fromToken.address,
+        },
+        destination: {
+          asset_address: toToken.address,
+          // Si es cross-chain, añade destination.caip2 y destination_address
+          ...(fromToken.chainId !== toToken.chainId
+            ? { caip2: toToken.chainId, destination_address: embeddedWallet?.address }
+            : {}),
+        },
+        base_amount: baseAmount,
+        amount_type: "exact_input",
+        slippage_bps: 50, // 0.5% de tolerancia
       });
 
-      const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        const text = await res.text();
-        console.error("Respuesta no JSON del servidor:", text.substring(0, 200));
-        throw new Error("El servidor devolvió una respuesta inesperada. Revisa los logs de Vercel.");
-      }
-
-      const data = await res.json();
-      
-      if (!res.ok) {
-        // 🔥 BLINDAJE: Evitar que un objeto se muestre como "[object Object]"
-        let errorMsg = "Error al intercambiar";
-        if (typeof data.error === 'string') {
-          errorMsg = data.error;
-        } else if (data.error) {
-          errorMsg = JSON.stringify(data.error);
-        }
-        throw new Error(errorMsg);
-      }
-
-      setSuccess(`${data.message}${data.orderId ? ` (Orden: ${data.orderId})` : ''}`);
-      setAmount("");
-      setFromCoin(null);
-      setToCoin(null);
+      setQuoteData(quoteResponse);
     } catch (err: any) {
-      setError(err.message || "Error desconocido");
+      console.error("Error al obtener la cotización:", err);
+      setError(err?.message || "No se pudo obtener la cotización. Inténtalo de nuevo.");
     } finally {
-      setIsExchanging(false);
+      setIsLoading(false);
     }
   };
 
+  // --- 6. EJECUTAR EL SWAP ---
+  const handleExecuteSwap = async () => {
+    if (!walletId || !quoteData) return;
+
+    const fromToken = TOKEN_MAP[fromSymbol];
+    const toToken   = TOKEN_MAP[toSymbol];
+    const parsedAmount = parseFloat(amount);
+    const baseAmount = BigInt(Math.floor(parsedAmount * 10 ** fromToken.decimals)).toString();
+
+    setIsSwapping(true);
+    setError(null);
+    setSwapResult(null);
+
+    try {
+      const action = await swap(walletId, {
+        source: {
+          caip2: fromToken.chainId,
+          asset_address: fromToken.address,
+        },
+        destination: {
+          asset_address: toToken.address,
+          ...(fromToken.chainId !== toToken.chainId
+            ? { caip2: toToken.chainId, destination_address: embeddedWallet?.address }
+            : {}),
+        },
+        base_amount: baseAmount,
+        amount_type: "exact_input",
+        slippage_bps: 50,
+      });
+
+      setSwapResult(action);
+      // El swap se procesa de forma asíncrona. Usa action.id para rastrear el estado
+      // con useWalletActions o mediante webhooks en tu backend.
+    } catch (err: any) {
+      console.error("Error al ejecutar el swap:", err);
+      setError(err?.message || "El intercambio falló. Revisa tu saldo o inténtalo más tarde.");
+    } finally {
+      setIsSwapping(false);
+    }
+  };
+
+  // --- 7. RENDERIZADO ---
   return (
-    <div className="aurora-bg min-h-screen p-6 md:p-10">
-      <div className="mx-auto max-w-3xl">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-10 text-center"
-        >
-          <h1 className="text-3xl font-bold text-white mb-2 flex items-center justify-center gap-3">
-            <ArrowRightLeft className="text-indigo-400" size={28} /> Exchange y Cambios
-          </h1>
-          <p className="text-slate-400 text-sm">
-            Intercambia tus activos de forma real y segura.
-          </p>
-        </motion.div>
+    <div className="max-w-2xl mx-auto p-6 space-y-6">
+      <h1 className="text-2xl font-bold">Exchange y Cambios</h1>
+      <p className="text-gray-600">
+        Intercambia tus criptoactivos directamente desde tu wallet. Los fondos permanecen bajo tu control.
+      </p>
 
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="rounded-3xl border border-slate-700 bg-slate-900/80 p-6 md:p-8 backdrop-blur-xl shadow-2xl"
-        >
-          {/* MONEDA QUE DAS */}
-          <div className="mb-6">
-            <label className="block text-sm font-medium text-slate-400 mb-2">
-              Moneda que das
-            </label>
-            <div className="relative">
-              <select
-                onChange={(e) => handleSelectFromCoin(e.target.value)}
-                value={fromCoin?.id || ""}
-                className="w-full appearance-none bg-slate-800 border border-slate-700 rounded-xl p-4 pl-12 text-white outline-none focus:border-indigo-500 cursor-pointer"
-              >
-                <option value="" disabled>
-                  Selecciona una moneda...
-                </option>
-                {availableFromCoins.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.symbol.toUpperCase()} - {c.name} (
-                    {(coinBalances[c.symbol.toUpperCase()] || 0).toFixed(4)})
-                  </option>
-                ))}
-              </select>
-              {fromCoin ? (
-                <img
-                  src={fromCoin.image}
-                  alt={fromCoin.name}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full"
-                />
-              ) : (
-                <Search
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500"
-                  size={20}
-                />
-              )}
-            </div>
-            {availableFromCoins.length === 0 && (
-              <p className="text-xs text-amber-400 mt-2 flex items-center gap-1">
-                <AlertCircle size={12} /> Necesitas al menos 0,05 € en alguna moneda
-                para poder intercambiar.
-              </p>
-            )}
-          </div>
-
-          {/* CANTIDAD A ENVIAR */}
-          {fromCoin && (
-            <div className="mb-6">
-              <div className="flex justify-between text-xs text-slate-400 mb-2">
-                <span>Cantidad a enviar</span>
-                <span>
-                  Disponible: {currentBalance.toFixed(6)}{" "}
-                  {fromCoin.symbol.toUpperCase()}
-                </span>
-              </div>
-              <div className="relative">
+      {!walletId ? (
+        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-yellow-800">
+          No se ha detectado una wallet embebida. Inicia sesión con tu cuenta de Waevo para crear o conectar una.
+        </div>
+      ) : (
+        <>
+          {/* Selectores de token y cantidad */}
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Vender</label>
+              <div className="flex gap-2">
+                <select
+                  value={fromSymbol}
+                  onChange={(e) => setFromSymbol(e.target.value)}
+                  className="border rounded-lg p-2 flex-1"
+                >
+                  {Object.keys(TOKEN_MAP).map((sym) => (
+                    <option key={sym} value={sym}>{sym}</option>
+                  ))}
+                </select>
                 <input
                   type="number"
                   step="any"
-                  placeholder="0.00"
+                  min="0"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
-                  className={`w-full bg-slate-800 border rounded-xl p-4 text-white outline-none focus:border-indigo-500 ${
-                    !hasEnoughBalance && amount ? "border-red-500" : "border-slate-700"
-                  }`}
+                  placeholder="Cantidad"
+                  className="border rounded-lg p-2 w-32"
                 />
-                <button
-                  onClick={() => setAmount(currentBalance.toString())}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-indigo-400 hover:text-white transition"
-                >
-                  MAX
-                </button>
               </div>
-              {!hasEnoughBalance && amount && (
-                <p className="text-xs text-red-400 mt-1">Saldo insuficiente.</p>
-              )}
             </div>
-          )}
 
-          <div className="flex justify-center -my-3 relative z-10">
-            <div className="bg-slate-900 border border-slate-700 rounded-full p-2 text-slate-400">
-              <ArrowDownUp size={20} />
-            </div>
-          </div>
-
-          {/* MONEDA QUE RECIBES */}
-          <div className="mb-8 mt-3">
-            <label className="block text-sm font-medium text-slate-400 mb-2">
-              Moneda que recibes
-            </label>
-            <div className="relative">
+            <div>
+              <label className="block text-sm font-medium mb-1">Recibir</label>
               <select
-                onChange={(e) =>
-                  setToCoin(coins.find((c) => c.id === e.target.value) || null)
-                }
-                value={toCoin?.id || ""}
-                className="w-full appearance-none bg-slate-800 border border-slate-700 rounded-xl p-4 pl-12 text-white outline-none focus:border-indigo-500 cursor-pointer"
+                value={toSymbol}
+                onChange={(e) => setToSymbol(e.target.value)}
+                className="border rounded-lg p-2 w-full"
               >
-                <option value="" disabled>
-                  Selecciona una moneda de destino...
-                </option>
-                {coins.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.symbol.toUpperCase()} - {c.name}
-                  </option>
-                ))}
+                {Object.keys(TOKEN_MAP)
+                  .filter((sym) => sym !== fromSymbol)
+                  .map((sym) => (
+                    <option key={sym} value={sym}>{sym}</option>
+                  ))}
               </select>
-              {toCoin ? (
-                <img
-                  src={toCoin.image}
-                  alt={toCoin.name}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full"
-                />
-              ) : (
-                <Search
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500"
-                  size={20}
-                />
-              )}
             </div>
-            {toCoin && amount && (
-              <p className="text-sm text-right text-emerald-400 mt-2 font-medium">
-                Recibirás ≈ {estimatedReceive.toFixed(6)}{" "}
-                {toCoin.symbol.toUpperCase()}
-              </p>
-            )}
           </div>
 
-          {/* MENSAJES DE ESTADO */}
+          {/* Botón para cotizar */}
+          <button
+            onClick={handleGetQuote}
+            disabled={isLoading || !walletId}
+            className="w-full bg-blue-600 text-white py-3 rounded-lg font-semibold hover:bg-blue-700 disabled:opacity-50"
+          >
+            {isLoading ? "Obteniendo cotización..." : "Obtener cotización"}
+          </button>
+
+          {/* Mensaje de error */}
           {error && (
-            <div className="p-3 mb-4 bg-red-500/10 text-red-400 text-sm rounded-lg flex items-center gap-2">
-              <AlertCircle size={16} />
+            <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm">
               {error}
             </div>
           )}
-          {success && (
-            <div className="p-3 mb-4 bg-emerald-500/10 text-emerald-400 text-sm rounded-lg flex items-center gap-2">
-              <CheckCircle2 size={16} />
-              {success}
+
+          {/* Panel de cotización y confirmación */}
+          {quoteData && (
+            <div className="bg-gray-50 border rounded-lg p-4 space-y-2">
+              <p className="text-sm">
+                <span className="font-semibold">Recibirás aproximadamente:</span>{" "}
+                {quoteData.estimated_output} {toSymbol}
+              </p>
+              <p className="text-xs text-gray-500">
+                Gas estimado: {quoteData.gas_estimate ?? "No disponible"}
+              </p>
+              <button
+                onClick={handleExecuteSwap}
+                disabled={isSwapping}
+                className="w-full bg-green-600 text-white py-2 rounded-lg font-semibold hover:bg-green-700 disabled:opacity-50 mt-2"
+              >
+                {isSwapping ? "Intercambiando..." : "Confirmar intercambio"}
+              </button>
             </div>
           )}
 
-          {/* BOTÓN DE CONFIRMACIÓN */}
-          <button
-            onClick={handleExchange}
-            disabled={isExchanging || !fromCoin || !toCoin || !hasEnoughBalance}
-            className="w-full bg-gradient-to-r from-indigo-500 to-cyan-400 p-4 rounded-xl text-white font-bold text-lg shadow-lg shadow-indigo-500/25 transition hover:scale-[1.02] disabled:opacity-50 disabled:hover:scale-100 flex items-center justify-center gap-2"
-          >
-            {isExchanging ? (
-              <Loader2 className="animate-spin" />
-            ) : (
-              <RefreshCw />
-            )}
-            {isExchanging ? "Procesando Cambio..." : "Confirmar Cambio Real"}
-          </button>
-
-          {/* AVISO LEGAL */}
-          <div className="mt-6 flex items-start justify-center gap-2 text-xs text-slate-500">
-            <Info size={14} className="mt-0.5 flex-shrink-0" />
-            <p className="text-center">
-              Los intercambios son procesados de forma segura por{" "}
-              <a
-                href="https://hypermid.io"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-indigo-400 hover:underline"
-              >
-                Hypermid
-              </a>
-              .
-            </p>
-          </div>
-        </motion.div>
-      </div>
+          {/* Resultado del swap (acción en curso) */}
+          {swapResult && (
+            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+              <p className="font-semibold text-blue-800">Intercambio en proceso</p>
+              <p className="text-sm text-blue-700 mt-1">
+                ID de acción: <code className="bg-blue-100 px-1 rounded">{swapResult.id}</code>
+              </p>
+              <p className="text-xs text-blue-600 mt-2">
+                El estado se actualizará automáticamente cuando la transacción se confirme on-chain.
+              </p>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
