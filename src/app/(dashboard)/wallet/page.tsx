@@ -311,6 +311,12 @@ export default function WalletPage() {
               </h1>
             </div>
 
+            {!incomingDeposit && (
+              <p className="text-sm font-semibold text-red-500 md:max-w-[300px] md:text-right">
+                Aquí aparecerá un aviso cuando recibas un pago.
+              </p>
+            )}
+
             <AnimatePresence>
               {incomingDeposit && (
                 <motion.div 
