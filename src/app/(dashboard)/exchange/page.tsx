@@ -13,7 +13,6 @@ const TOKEN_MAP: Record<string, { chainId: string; address: string; decimals: nu
   USDT:  { chainId: "eip155:1",    address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6  },
   DAI:   { chainId: "eip155:1",    address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", decimals: 18 },
   MATIC: { chainId: "eip155:137",  address: "native",                                     decimals: 18 },
-  // Añade aquí más tokens según los necesites
 };
 
 // ---------------------------------------------------------------------------
@@ -21,7 +20,7 @@ const TOKEN_MAP: Record<string, { chainId: string; address: string; decimals: nu
 // ---------------------------------------------------------------------------
 export default function ExchangePage() {
   const { wallets } = useWallets();
-  const { swap } = useSwap(); // Solo necesitamos el método swap
+  const { swap } = useSwap();
   const { user } = usePrivy();
 
   const [fromSymbol, setFromSymbol] = useState<string>("ETH");
@@ -31,15 +30,19 @@ export default function ExchangePage() {
   const [error, setError]           = useState<string | null>(null);
   const [swapResult, setSwapResult] = useState<any>(null);
 
-  // Wallet embebida de Privy
+  // --- 3. OBTENER EL ID DE LA WALLET EMBEBIDA DESDE `user` ---
+  // `ConnectedWallet` no expone `id` en su tipo, pero `user.wallet` sí.
+  const walletId = user?.wallet?.id;
+
+  // La dirección de la wallet embebida (para cross-chain) sigue viniendo de useWallets.
   const embeddedWallet = useMemo(
     () => wallets.find((w) => w.walletClientType === "privy"),
     [wallets]
   );
-  const walletId = embeddedWallet?.id;
+  const walletAddress = embeddedWallet?.address;
 
   // -------------------------------------------------------------------------
-  // 3. EJECUTAR EL SWAP DIRECTAMENTE
+  // 4. EJECUTAR EL SWAP DIRECTAMENTE
   // -------------------------------------------------------------------------
   const handleExecuteSwap = async () => {
     if (!walletId) {
@@ -60,7 +63,6 @@ export default function ExchangePage() {
       return;
     }
 
-    // Convertir a la unidad más pequeña del token (wei, etc.)
     const baseAmount = BigInt(
       Math.floor(parsedAmount * 10 ** fromToken.decimals)
     ).toString();
@@ -77,17 +79,16 @@ export default function ExchangePage() {
         },
         destination: {
           asset_address: toToken.address,
-          // Si es cross-chain, añade destination.caip2 y destination_address
           ...(fromToken.chainId !== toToken.chainId
             ? {
                 caip2: toToken.chainId,
-                destination_address: embeddedWallet?.address,
+                destination_address: walletAddress,
               }
             : {}),
         },
         base_amount: baseAmount,
         amount_type: "exact_input",
-        slippage_bps: 50, // 0.5% de tolerancia
+        slippage_bps: 50,
       });
 
       setSwapResult(action);
@@ -102,7 +103,7 @@ export default function ExchangePage() {
   };
 
   // -------------------------------------------------------------------------
-  // 4. RENDERIZADO
+  // 5. RENDERIZADO
   // -------------------------------------------------------------------------
   return (
     <div className="max-w-2xl mx-auto p-6 space-y-6">
@@ -119,7 +120,6 @@ export default function ExchangePage() {
         </div>
       ) : (
         <>
-          {/* Selectores de token y cantidad */}
           <div className="space-y-4">
             <div>
               <label className="block text-sm font-medium mb-1">Vender</label>
@@ -165,7 +165,6 @@ export default function ExchangePage() {
             </div>
           </div>
 
-          {/* Botón de ejecución */}
           <button
             onClick={handleExecuteSwap}
             disabled={isSwapping || !walletId}
@@ -174,14 +173,12 @@ export default function ExchangePage() {
             {isSwapping ? "Intercambiando..." : "Intercambiar ahora"}
           </button>
 
-          {/* Mensaje de error */}
           {error && (
             <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-lg text-sm">
               {error}
             </div>
           )}
 
-          {/* Resultado del swap */}
           {swapResult && (
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
               <p className="font-semibold text-blue-800">
@@ -195,7 +192,7 @@ export default function ExchangePage() {
               </p>
               <p className="text-xs text-blue-600 mt-2">
                 El estado se actualizará automáticamente cuando la transacción se
-                confirme on-chain. Puedes consultarlo más tarde.
+                confirme on-chain.
               </p>
             </div>
           )}
