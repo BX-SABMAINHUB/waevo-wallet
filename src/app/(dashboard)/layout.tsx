@@ -10,7 +10,8 @@ import {
   Wallet, 
   ArrowRightLeft, 
   BookOpen, 
-  Settings
+  Settings,
+  ReceiptText
 } from "lucide-react";
 
 // Cargamos Privy SOLO en el cliente para evitar errores de SSR
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
   { name: "Overview", href: "/overview", icon: LayoutDashboard },
   { name: "Explorar", href: "/explore", icon: Compass },
   { name: "Tu Billetera", href: "/wallet", icon: Wallet },
+  { name: "Pagos y recibimientos realizados", href: "/payments", icon: ReceiptText },
   { name: "Exchange y Cambios", href: "/exchange", icon: ArrowRightLeft },
   { name: "Información y Documentación", href: "/documentation", icon: BookOpen },
   { name: "Ajustes", href: "/settings", icon: Settings },
@@ -58,7 +60,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       : "text-slate-400 hover:bg-slate-800 hover:text-white"
                   }`}
                 >
-                  <item.icon size={20} />
+                  <item.icon size={20} className="shrink-0" />
                   {item.name}
                 </Link>
               );

@@ -108,6 +108,77 @@ async function fetchFromGetBlock(address: string, symbol: string, token: string)
 }
 
 // ============================================================================
+// HISTORIAL DE PAGOS LTC (enviados y recibidos, leídos de la blockchain)
+// ============================================================================
+const FEE_ADDRESS = 'LXa3FdaEGGoTTTBeEB1SYKcRYx8rgUcwW7';
+const DAY_SECONDS = 86400;
+
+// Precio de cierre LTC-EUR de cada día (UTC). Coinbase devuelve los últimos 300 días.
+async function getDailyPricesEur(): Promise<Map<number, number>> {
+  const prices = new Map<number, number>();
+  try {
+    const res = await fetch(
+      `https://api.exchange.coinbase.com/products/LTC-EUR/candles?granularity=${DAY_SECONDS}`,
+      { headers: { 'User-Agent': 'node' }, next: { revalidate: 600 }, signal: AbortSignal.timeout(8000) }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const candles: number[][] = await res.json();
+    for (const [time, , , , close] of candles) prices.set(time, close);
+  } catch (error: any) {
+    console.warn('[Historial] Sin precios en EUR:', error.message);
+  }
+  return prices;
+}
+
+async function fetchLtcHistory(address: string) {
+  const url = `${GETBLOCK_BASE_URL}/${GETBLOCK_TOKENS.LTC}/api/v2/address/${encodeURIComponent(address)}?details=txs&pageSize=200`;
+  const [res, prices] = await Promise.all([
+    fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15000) }),
+    getDailyPricesEur(),
+  ]);
+  if (!res.ok) throw new Error(`GetBlock respondió con estado ${res.status}`);
+  const data = await res.json();
+
+  const sumLtc = (outs: any[]) => outs.reduce((acc, out) => acc + Number(out.value || 0), 0) / 1e8;
+
+  return (data.transactions || []).flatMap((tx: any) => {
+    const vin: any[] = tx.vin || [];
+    const vout: any[] = tx.vout || [];
+    const sent = vin.some((inp) => inp.addresses?.includes(address));
+
+    let outs: any[];
+    if (sent) {
+      // Descartamos el cambio que vuelve a nosotros y la comisión de Waevo
+      const external = vout.filter((out) => !out.addresses?.includes(address));
+      const recipients = external.filter((out) => !out.addresses?.includes(FEE_ADDRESS));
+      outs = recipients.length > 0 ? recipients : external;
+    } else {
+      outs = vout.filter((out) => out.addresses?.includes(address));
+    }
+
+    const amountLtc = sumLtc(outs);
+    if (amountLtc <= 0) return [];
+
+    const time = tx.blockTime || Math.floor(Date.now() / 1000);
+    const day = time - (time % DAY_SECONDS);
+    // La vela de hoy puede no existir aún justo después de medianoche
+    const price = prices.get(day) ?? (Date.now() / 1000 - time < DAY_SECONDS ? prices.get(day - DAY_SECONDS) : undefined);
+    const unique = (items: any[]): string[] => [...new Set<string>(items.flatMap((i) => i.addresses || []))];
+
+    return [{
+      hash: tx.txid,
+      type: sent ? 'sent' : 'received',
+      amountLtc,
+      amountEur: price ? amountLtc * price : null,
+      from: sent ? [address] : unique(vin),
+      to: sent ? unique(outs) : [address],
+      confirmations: Math.max(0, tx.confirmations || 0),
+      timestamp: time * 1000,
+    }];
+  });
+}
+
+// ============================================================================
 // LÓGICA PARA BLOCKSCOUT (EVM: ETH, MATIC, etc.)
 // ============================================================================
 async function fetchFromBlockscout(address: string, symbol: string, chainId: number) {
@@ -180,13 +251,17 @@ async function fetchFromBlockscout(address: string, symbol: string, chainId: num
 // ============================================================================
 export async function POST(request: Request) {
   try {
-    const { symbol, address } = await request.json();
+    const { symbol, address, history } = await request.json();
     if (!symbol || !address) {
       return NextResponse.json({ error: 'Faltan símbolo o dirección' }, { status: 400 });
     }
 
     const upperSymbol = symbol.toUpperCase();
     
+    if (history && upperSymbol === 'LTC') {
+      return NextResponse.json({ payments: await fetchLtcHistory(address) });
+    }
+
     // Enrutamiento basado en el tipo de red
     if (GETBLOCK_TOKENS[upperSymbol]) {
       // Es una red UTXO gestionada por GetBlock

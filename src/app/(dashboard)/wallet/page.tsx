@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import Link from "next/link";
 import { usePrivy } from "@privy-io/react-auth";
 import { QRCodeSVG } from "qrcode.react";
 import { motion, AnimatePresence } from "@/components/motion-client";
@@ -9,7 +10,7 @@ import { db, auth } from "@/lib/firebase";
 import { 
   Search, ArrowDownLeft, ArrowUpRight, X, Copy, CheckCircle2, 
   Wallet, Loader2, TrendingUp, TrendingDown, Coins, 
-  AlertCircle, Send, ExternalLink, Bell
+  AlertCircle, Send, ExternalLink, Bell, ReceiptText
 } from "lucide-react";
 
 interface Coin { id: string; symbol: string; name: string; image: string; current_price: number; price_change_percentage_24h: number; }
@@ -344,6 +345,11 @@ export default function WalletPage() {
             </AnimatePresence>
           </div>
         </motion.div>
+
+        <Link href="/payments" className="mb-8 flex items-center gap-3 rounded-2xl glass p-5 font-semibold text-white transition hover:border-indigo-500/40">
+          <ReceiptText size={20} className="shrink-0 text-indigo-400" />
+          Pagos y recibimientos realizados
+        </Link>
 
         <div className="mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <h2 className="text-2xl font-bold text-white">Tus Activos</h2>
