@@ -38,6 +38,33 @@ const NETWORKS: Record<string, { baseUrl: string; network: any; coinId: string; 
   BTC: { baseUrl: 'https://api.blockcypher.com/v1/btc/main', network: bitcoin.networks.bitcoin, coinId: 'bitcoin', chain: 'btc' },
 };
 
+// CoinGecko limita las peticiones sin clave; si falla, usamos Coinbase para no bloquear el envío.
+async function getPriceEur(symbol: string, coinId: string): Promise<number | null> {
+  const sources = [
+    {
+      url: `https://api.coingecko.com/api/v3/simple/price?ids=${coinId}&vs_currencies=eur`,
+      read: (data: any) => data?.[coinId]?.eur,
+    },
+    {
+      url: `https://api.coinbase.com/v2/prices/${symbol}-EUR/spot`,
+      read: (data: any) => data?.data?.amount,
+    },
+  ];
+
+  for (const { url, read } of sources) {
+    try {
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const price = Number(read(await res.json()));
+      if (Number.isFinite(price) && price > 0) return price;
+      throw new Error('respuesta sin precio');
+    } catch (error: any) {
+      console.warn(`[Precio] Falló ${new URL(url).hostname}: ${error.message}`);
+    }
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   try {
     const { symbol, userId, toAddress, amount } = await request.json();
@@ -85,9 +112,7 @@ export async function POST(request: Request) {
     }
 
     // Calcular comisiones
-    const priceRes = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${config.coinId}&vs_currencies=eur`);
-    const priceData = await priceRes.json();
-    const priceEur = priceData[config.coinId]?.eur;
+    const priceEur = await getPriceEur(upperSymbol, config.coinId);
 
     if (!priceEur) throw new Error('No se pudo obtener el precio actual de la moneda.');
 
